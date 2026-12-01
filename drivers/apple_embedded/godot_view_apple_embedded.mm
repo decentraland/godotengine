@@ -32,8 +32,10 @@
 
 #import "display_layer_apple_embedded.h"
 #import "display_server_apple_embedded.h"
+#import "godot_host.h"
 #import "godot_view_renderer.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/keyboard.h"
 #include "core/string/ustring.h"
@@ -252,6 +254,20 @@ static const float earth_gravity = 9.80665;
 	[self.renderer renderOnView:self];
 
 	[self.renderingLayer stopRenderDisplayLayer];
+
+	if (self.useCADisplayLink && godot_host_is_hosted()) {
+		[self paceDisplayLinkToMaxFps];
+	}
+}
+
+// Hosted, the FPS limit is held by firing less often, not by sleeping (OS_AppleEmbedded::add_frame_delay).
+- (void)paceDisplayLinkToMaxFps {
+	const int max_fps = Engine::get_singleton()->get_max_fps();
+	const NSInteger limit = (NSInteger)self.preferredFrameRate;
+	const NSInteger fps = max_fps > 0 ? MIN((NSInteger)max_fps, limit) : limit;
+	if (self.displayLink.preferredFramesPerSecond != fps) {
+		self.displayLink.preferredFramesPerSecond = fps;
+	}
 }
 
 - (BOOL)canRender {

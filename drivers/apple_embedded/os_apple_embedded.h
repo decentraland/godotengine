@@ -69,6 +69,8 @@ private:
 	virtual void set_main_loop(MainLoop *p_main_loop) override;
 	virtual MainLoop *get_main_loop() const override;
 
+	virtual void add_frame_delay(bool p_can_draw, bool p_wake_for_events) override;
+
 	virtual void delete_main_loop() override;
 
 	virtual void finalize() override;
