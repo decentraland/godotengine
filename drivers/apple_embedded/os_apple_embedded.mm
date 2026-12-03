@@ -34,6 +34,7 @@
 
 #import "app_delegate_service.h"
 #import "display_server_apple_embedded.h"
+#import "godot_host.h"
 #import "godot_view_apple_embedded.h"
 #import "godot_view_controller.h"
 
@@ -199,6 +200,15 @@ void OS_AppleEmbedded::delete_main_loop() {
 	}
 
 	main_loop = nullptr;
+}
+
+// Hosted, the frame runs on the host app's main thread: sleeping here to hold the FPS limit would
+// stall the host's UI. GDTView paces the display link to the limit instead.
+void OS_AppleEmbedded::add_frame_delay(bool p_can_draw, bool p_wake_for_events) {
+	if (godot_host_is_hosted()) {
+		return;
+	}
+	OS_Unix::add_frame_delay(p_can_draw, p_wake_for_events);
 }
 
 bool OS_AppleEmbedded::iterate() {
