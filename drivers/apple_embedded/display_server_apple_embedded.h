@@ -54,6 +54,7 @@
 
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <UIKit/UIKit.h>
 
 class DisplayServerAppleEmbedded : public DisplayServer {
 	GDSOFTCLASS(DisplayServerAppleEmbedded, DisplayServer);
@@ -80,6 +81,13 @@ class DisplayServerAppleEmbedded : public DisplayServer {
 	Callable system_theme_changed;
 
 	int virtual_keyboard_height = 0;
+
+	// The view's size and safe area in points, as of its last layout (read on the main thread).
+	CGSize view_size = CGSizeZero;
+	UIEdgeInsets safe_area_insets = UIEdgeInsetsZero;
+
+	CALayer *_create_rendering_layer(NSString *p_driver);
+	void _show_keyboard(NSString *p_existing_text, VirtualKeyboardType p_type, int p_cursor_start, int p_cursor_end);
 
 	void perform_event(const Ref<InputEvent> &p_event);
 
@@ -228,7 +236,7 @@ public:
 	virtual void screen_set_keep_on(bool p_enable) override;
 	virtual bool screen_is_kept_on() const override;
 
-	void resize_window(CGSize size);
+	void resize_window(CGSize p_view_size, UIEdgeInsets p_safe_area);
 	virtual void swap_buffers() override {}
 
 	virtual void set_native_icon(const String &p_filename) override;

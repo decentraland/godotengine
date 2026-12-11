@@ -49,10 +49,25 @@ extern "C" {
 /// Returns 0 on success; never exits the process.
 int godot_host_init(int argc, const char *const *argv);
 
+typedef void (*godot_host_ready_callback)(int err);
+
+/// Like godot_host_init, but the engine boots and then runs every frame on a thread of its own, so
+/// nothing it does (setup, shader compiles, a long frame) blocks the host's UI. `on_ready` runs on
+/// the main thread once setup is done (err 0 on success): create the GDTViewController there.
+void godot_host_init_async(int argc, const char *const *argv, godot_host_ready_callback on_ready);
+
 bool godot_host_is_hosted(void);
 
 // Internal: registers the bridge singleton. Called by godot_host_init.
 void godot_host_register_bridge(void);
+
+// Internal. With godot_host_init_async the engine owns a thread and UIKit keeps the main thread;
+// these move work between them. Without an engine thread the engine is on the main thread and
+// they run the block in place.
+bool godot_host_on_engine_thread(void);
+void godot_host_run_on_engine(void (^block)(void));
+void godot_host_run_on_main(void (^block)(void));
+void godot_host_run_on_main_sync(void (^block)(void));
 
 void godot_host_focus_in(void);
 void godot_host_focus_out(void);
@@ -65,10 +80,10 @@ void godot_host_shutdown(void);
 /// "RnHostPlugin" singleton (signal `rn_command(json)`, method `rn_event(json)`) in godot_host_init.
 typedef void (*godot_host_event_callback)(const char *json);
 
-/// Receives every `rn_event` call from the project. Invoked on the engine (main) thread.
+/// Receives every `rn_event` call from the project. Invoked on the engine's thread.
 void godot_host_set_event_callback(godot_host_event_callback callback);
 
-/// Delivers a command to the project as the `rn_command` signal. Call on the main thread.
+/// Delivers a command to the project as the `rn_command` signal. Callable from any thread.
 void godot_host_send_command(const char *json);
 
 #ifdef __cplusplus

@@ -78,7 +78,13 @@ void godot_host_set_event_callback(godot_host_event_callback callback) {
 }
 
 void godot_host_send_command(const char *json) {
-	if (host_bridge && json) {
-		host_bridge->send_command(String::utf8(json));
+	if (!json) {
+		return;
 	}
+	String command = String::utf8(json);
+	godot_host_run_on_engine(^{
+		if (host_bridge) {
+			host_bridge->send_command(command);
+		}
+	});
 }
