@@ -64,6 +64,9 @@ static const float earth_gravity = 9.80665;
 
 @property(assign, nonatomic) BOOL delegateDidFinishSetUp;
 
+// On the engine's thread handleMotion reads this, refreshed by layout: UIKit only answers on main.
+@property(assign, atomic) UIInterfaceOrientation interfaceOrientation;
+
 @end
 
 @implementation GDTView
@@ -149,10 +152,12 @@ static const float earth_gravity = 9.80665;
 }
 
 - (void)system_theme_changed {
-	DisplayServerAppleEmbedded *ds = (DisplayServerAppleEmbedded *)DisplayServer::get_singleton();
-	if (ds) {
-		ds->emit_system_theme_changed();
-	}
+	godot_host_run_on_engine(^{
+		DisplayServerAppleEmbedded *ds = (DisplayServerAppleEmbedded *)DisplayServer::get_singleton();
+		if (ds) {
+			ds->emit_system_theme_changed();
+		}
+	});
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -173,8 +178,15 @@ static const float earth_gravity = 9.80665;
 	}
 }
 
+// The display link lives on the engine's run loop, so it is added and removed there.
 - (void)stopRendering {
 	if (!self.isActive) {
+		return;
+	}
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			[self stopRendering];
+		});
 		return;
 	}
 
@@ -190,11 +202,19 @@ static const float earth_gravity = 9.80665;
 		self.animationTimer = nil;
 	}
 
-	[self clearTouches];
+	godot_host_run_on_main(^{
+		[self clearTouches];
+	});
 }
 
 - (void)startRendering {
 	if (self.isActive) {
+		return;
+	}
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			[self startRendering];
+		});
 		return;
 	}
 
@@ -206,7 +226,6 @@ static const float earth_gravity = 9.80665;
 		self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(drawView)];
 		self.displayLink.preferredFramesPerSecond = self.preferredFrameRate;
 
-		// Setup DisplayLink in main thread
 		[self.displayLink addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSRunLoopCommonModes];
 	} else {
 		self.animationTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / self.preferredFrameRate) target:self selector:@selector(drawView) userInfo:nil repeats:YES];
@@ -293,14 +312,29 @@ static const float earth_gravity = 9.80665;
 }
 
 - (void)layoutRenderingLayer {
+	if (!NSThread.isMainThread) {
+		godot_host_run_on_main(^{
+			[self layoutRenderingLayer];
+		});
+		return;
+	}
+	[self updateInterfaceOrientation];
 	if (self.renderingLayer) {
 		self.renderingLayer.frame = self.bounds;
 		[self.renderingLayer layoutDisplayLayer];
 
 		if (DisplayServerAppleEmbedded::get_singleton()) {
-			DisplayServerAppleEmbedded::get_singleton()->resize_window(self.bounds.size);
+			DisplayServerAppleEmbedded::get_singleton()->resize_window(self.bounds.size, self.safeAreaInsets);
 		}
 	}
+}
+
+- (void)updateInterfaceOrientation {
+#if defined(VISIONOS_ENABLED)
+	self.interfaceOrientation = self.window.windowScene.effectiveGeometry.interfaceOrientation;
+#else
+	self.interfaceOrientation = self.window.windowScene.interfaceOrientation;
+#endif
 }
 
 // MARK: - Input
@@ -434,13 +468,10 @@ static const float earth_gravity = 9.80665;
 	// our orientation which is not a good thing when you're trying to get
 	// your user to move the screen in all directions and want consistent
 	// output
-#if defined(VISIONOS_ENABLED)
-	UIInterfaceOrientation interfaceOrientation = self.window.windowScene.effectiveGeometry.interfaceOrientation;
-#else
-	UIInterfaceOrientation interfaceOrientation = self.window.windowScene.interfaceOrientation;
-#endif
-
-	switch (interfaceOrientation) {
+	if (NSThread.isMainThread) {
+		[self updateInterfaceOrientation];
+	}
+	switch (self.interfaceOrientation) {
 		case UIInterfaceOrientationLandscapeLeft: {
 			DisplayServerAppleEmbedded::get_singleton()->update_gravity(Vector3(gravity.x, gravity.y, gravity.z).rotated(Vector3(0, 0, 1), -Math::PI * 0.5));
 			DisplayServerAppleEmbedded::get_singleton()->update_accelerometer(Vector3(acceleration.x + gravity.x, acceleration.y + gravity.y, acceleration.z + gravity.z).rotated(Vector3(0, 0, 1), -Math::PI * 0.5));

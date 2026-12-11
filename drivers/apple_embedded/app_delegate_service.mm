@@ -140,10 +140,10 @@ static GDTViewController *mainViewController = nil;
 	if ([notification.name isEqualToString:AVAudioSessionInterruptionNotification]) {
 		if ([[notification.userInfo valueForKey:AVAudioSessionInterruptionTypeKey] isEqualToNumber:[NSNumber numberWithInt:AVAudioSessionInterruptionTypeBegan]]) {
 			NSLog(@"Audio interruption began");
-			OS_AppleEmbedded::get_singleton()->on_focus_out();
+			godot_host_focus_out();
 		} else if ([[notification.userInfo valueForKey:AVAudioSessionInterruptionTypeKey] isEqualToNumber:[NSNumber numberWithInt:AVAudioSessionInterruptionTypeEnded]]) {
 			NSLog(@"Audio interruption ended");
-			OS_AppleEmbedded::get_singleton()->on_focus_in();
+			godot_host_focus_in();
 		}
 	}
 }
@@ -214,9 +214,50 @@ static GDTViewController *mainViewController = nil;
 
 static bool host_mode = false;
 static GDTAppDelegateService *host_service = nil;
+static NSThread *engine_thread = nil;
+static CFRunLoopRef engine_run_loop = nullptr;
 
 bool godot_host_is_hosted(void) {
 	return host_mode;
+}
+
+bool godot_host_on_engine_thread(void) {
+	return engine_thread ? NSThread.currentThread == engine_thread : NSThread.isMainThread;
+}
+
+// Runs between frames: drawView drains the engine's run loop before each iteration.
+void godot_host_run_on_engine(void (^block)(void)) {
+	if (!engine_thread || NSThread.currentThread == engine_thread) {
+		block();
+		return;
+	}
+	CFRunLoopPerformBlock(engine_run_loop, kCFRunLoopDefaultMode, block);
+	CFRunLoopWakeUp(engine_run_loop);
+}
+
+void godot_host_run_on_main(void (^block)(void)) {
+	if (NSThread.isMainThread) {
+		block();
+	} else {
+		dispatch_async(dispatch_get_main_queue(), block);
+	}
+}
+
+// The main thread never waits on the engine's work, so the engine may wait for it.
+void godot_host_run_on_main_sync(void (^block)(void)) {
+	if (NSThread.isMainThread) {
+		block();
+	} else {
+		dispatch_sync(dispatch_get_main_queue(), block);
+	}
+}
+
+static void copy_host_args(int argc, const char *const *argv) {
+	gargc = argc;
+	gargv = (char **)malloc(sizeof(char *) * argc);
+	for (int i = 0; i < argc; i++) {
+		gargv[i] = strdup(argv[i]);
+	}
 }
 
 int godot_host_init(int argc, const char *const *argv) {
@@ -224,11 +265,7 @@ int godot_host_init(int argc, const char *const *argv) {
 		return 0;
 	}
 	host_mode = true;
-	gargc = argc;
-	gargv = (char **)malloc(sizeof(char *) * argc);
-	for (int i = 0; i < argc; i++) {
-		gargv[i] = strdup(argv[i]);
-	}
+	copy_host_args(argc, argv);
 	host_service = [GDTAppDelegateService new];
 	int err = [host_service startEngineWithArgc:gargc argv:gargv];
 	if (err != 0) {
@@ -239,37 +276,84 @@ int godot_host_init(int argc, const char *const *argv) {
 	return 0;
 }
 
-void godot_host_focus_in(void) {
-	if (OS_AppleEmbedded::get_singleton()) {
-		OS_AppleEmbedded::get_singleton()->on_focus_in();
+void godot_host_init_async(int argc, const char *const *argv, godot_host_ready_callback on_ready) {
+	if (host_mode) {
+		return;
 	}
+	host_mode = true;
+	copy_host_args(argc, argv);
+
+	dispatch_semaphore_t run_loop_ready = dispatch_semaphore_create(0);
+	engine_thread = [[NSThread alloc] initWithBlock:^{
+		engine_run_loop = CFRunLoopGetCurrent();
+		dispatch_semaphore_signal(run_loop_ready);
+
+		GDTAppDelegateService *service = [GDTAppDelegateService new];
+		int err = [service startEngineWithArgc:gargc argv:gargv];
+		if (err == 0) {
+			host_service = service;
+			godot_host_register_bridge();
+		}
+		dispatch_async(dispatch_get_main_queue(), ^{
+			on_ready(err);
+		});
+
+		// The port keeps the run loop alive until GDTView adds its display link to it.
+		[NSRunLoop.currentRunLoop addPort:[NSMachPort port] forMode:NSDefaultRunLoopMode];
+		while (true) {
+			[NSRunLoop.currentRunLoop run];
+		}
+	}];
+	engine_thread.name = @"Godot";
+	engine_thread.qualityOfService = NSQualityOfServiceUserInteractive;
+	engine_thread.stackSize = 8 * 1024 * 1024;
+	[engine_thread start];
+	dispatch_semaphore_wait(run_loop_ready, DISPATCH_TIME_FOREVER);
+}
+
+void godot_host_focus_in(void) {
+	godot_host_run_on_engine(^{
+		if (OS_AppleEmbedded::get_singleton()) {
+			OS_AppleEmbedded::get_singleton()->on_focus_in();
+		}
+	});
 }
 
 void godot_host_focus_out(void) {
-	if (OS_AppleEmbedded::get_singleton()) {
-		OS_AppleEmbedded::get_singleton()->on_focus_out();
-	}
+	godot_host_run_on_engine(^{
+		if (OS_AppleEmbedded::get_singleton()) {
+			OS_AppleEmbedded::get_singleton()->on_focus_out();
+		}
+	});
 }
 
 void godot_host_enter_background(void) {
-	if (OS_AppleEmbedded::get_singleton()) {
-		OS_AppleEmbedded::get_singleton()->on_enter_background();
-	}
+	godot_host_run_on_engine(^{
+		if (OS_AppleEmbedded::get_singleton()) {
+			OS_AppleEmbedded::get_singleton()->on_enter_background();
+		}
+	});
 }
 
 void godot_host_exit_background(void) {
-	if (OS_AppleEmbedded::get_singleton()) {
-		OS_AppleEmbedded::get_singleton()->on_exit_background();
-	}
+	godot_host_run_on_engine(^{
+		if (OS_AppleEmbedded::get_singleton()) {
+			OS_AppleEmbedded::get_singleton()->on_exit_background();
+		}
+	});
 }
 
 void godot_host_memory_warning(void) {
-	if (OS::get_singleton() && OS::get_singleton()->get_main_loop()) {
-		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_OS_MEMORY_WARNING);
-	}
+	godot_host_run_on_engine(^{
+		if (OS::get_singleton() && OS::get_singleton()->get_main_loop()) {
+			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_OS_MEMORY_WARNING);
+		}
+	});
 }
 
 void godot_host_shutdown(void) {
-	apple_embedded_finish();
-	host_service = nil;
+	godot_host_run_on_engine(^{
+		apple_embedded_finish();
+		host_service = nil;
+	});
 }

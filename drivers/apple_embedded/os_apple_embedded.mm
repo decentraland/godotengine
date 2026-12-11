@@ -371,13 +371,19 @@ Error OS_AppleEmbedded::shell_open(const String &p_uri) {
 	NSString *urlPath = [[NSString alloc] initWithUTF8String:p_uri.utf8().get_data()];
 	NSURL *url = [NSURL URLWithString:urlPath];
 
-	if (![[UIApplication sharedApplication] canOpenURL:url]) {
+	__block BOOL can_open = NO;
+	godot_host_run_on_main_sync(^{
+		can_open = [[UIApplication sharedApplication] canOpenURL:url];
+	});
+	if (!can_open) {
 		return ERR_CANT_OPEN;
 	}
 
 	print_verbose(vformat("Opening URL %s", p_uri));
 
-	[[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+	godot_host_run_on_main(^{
+		[[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+	});
 
 	return OK;
 }

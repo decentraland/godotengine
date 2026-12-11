@@ -32,6 +32,7 @@
 
 #import "app_delegate_service.h"
 #import "apple_embedded.h"
+#import "godot_host.h"
 #import "godot_keyboard_input_view.h"
 #import "godot_view_apple_embedded.h"
 #import "godot_view_controller.h"
@@ -84,7 +85,7 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
 
 #if defined(VULKAN_ENABLED)
 	if (rendering_driver == "vulkan") {
-		layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"vulkan"];
+		layer = _create_rendering_layer(@"vulkan");
 		if (!layer) {
 			ERR_FAIL_MSG("Failed to create iOS Vulkan rendering layer.");
 		}
@@ -95,7 +96,7 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
 #ifdef METAL_ENABLED
 	if (rendering_driver == "metal") {
 		if (@available(iOS 14.0, *)) {
-			layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"metal"];
+			layer = _create_rendering_layer(@"metal");
 			wpd.metal.layer = (CAMetalLayer *)layer;
 			rendering_context = memnew(RenderingContextDriverMetal);
 		} else {
@@ -135,7 +136,7 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
 			return;
 		}
 
-		Size2i size = Size2i(layer.bounds.size.width, layer.bounds.size.height) * screen_get_max_scale();
+		Size2i size = Size2i(view_size.width, view_size.height) * screen_get_max_scale();
 		rendering_context->window_set_size(MAIN_WINDOW_ID, size.width, size.height);
 		rendering_context->window_set_vsync_mode(MAIN_WINDOW_ID, p_vsync_mode);
 
@@ -156,7 +157,7 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
 
 #if defined(GLES3_ENABLED)
 	if (rendering_driver == "opengl3") {
-		CALayer *layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"opengl3"];
+		CALayer *layer = _create_rendering_layer(@"opengl3");
 
 		if (!layer) {
 			ERR_FAIL_MSG("Failed to create iOS OpenGLES rendering layer.");
@@ -196,6 +197,18 @@ DisplayServerAppleEmbedded::~DisplayServerAppleEmbedded() {
 		rendering_context = nullptr;
 	}
 #endif
+}
+
+// UIKit: on the main thread. Also records the view's size and safe area, kept up to date by resize_window.
+CALayer *DisplayServerAppleEmbedded::_create_rendering_layer(NSString *p_driver) {
+	__block CALayer *layer = nil;
+	godot_host_run_on_main_sync(^{
+		GDTView *view = GDTAppDelegateService.viewController.godotView;
+		layer = [view initializeRenderingForDriver:p_driver];
+		view_size = view.bounds.size;
+		safe_area_insets = view.safeAreaInsets;
+	});
+	return layer;
 }
 
 Vector<String> DisplayServerAppleEmbedded::get_rendering_drivers_func() {
@@ -268,6 +281,12 @@ void DisplayServerAppleEmbedded::_window_callback(const Callable &p_callable, co
 // MARK: Touches
 
 void DisplayServerAppleEmbedded::touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click) {
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			touch_press(p_idx, p_x, p_y, p_pressed, p_double_click);
+		});
+		return;
+	}
 	Ref<InputEventScreenTouch> ev;
 	ev.instantiate();
 
@@ -279,6 +298,12 @@ void DisplayServerAppleEmbedded::touch_press(int p_idx, int p_x, int p_y, bool p
 }
 
 void DisplayServerAppleEmbedded::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt) {
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			touch_drag(p_idx, p_prev_x, p_prev_y, p_x, p_y, p_pressure, p_tilt);
+		});
+		return;
+	}
 	Ref<InputEventScreenDrag> ev;
 	ev.instantiate();
 	ev->set_index(p_idx);
@@ -306,6 +331,12 @@ void DisplayServerAppleEmbedded::touches_canceled(int p_idx) {
 // MARK: Keyboard
 
 void DisplayServerAppleEmbedded::key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, NSInteger p_modifier, bool p_pressed, KeyLocation p_location) {
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			key(p_key, p_char, p_unshifted, p_physical, p_modifier, p_pressed, p_location);
+		});
+		return;
+	}
 	Ref<InputEventKey> ev;
 	ev.instantiate();
 	ev->set_echo(false);
@@ -455,7 +486,11 @@ bool DisplayServerAppleEmbedded::is_dark_mode_supported() const {
 
 bool DisplayServerAppleEmbedded::is_dark_mode() const {
 	if (@available(iOS 13.0, *)) {
-		return [UITraitCollection currentTraitCollection].userInterfaceStyle == UIUserInterfaceStyleDark;
+		__block BOOL dark = NO;
+		godot_host_run_on_main_sync(^{
+			dark = [UITraitCollection currentTraitCollection].userInterfaceStyle == UIUserInterfaceStyleDark;
+		});
+		return dark;
 	} else {
 		return false;
 	}
@@ -477,11 +512,7 @@ void DisplayServerAppleEmbedded::emit_system_theme_changed() {
 }
 
 Rect2i DisplayServerAppleEmbedded::get_display_safe_area() const {
-	UIEdgeInsets insets = UIEdgeInsetsZero;
-	UIView *view = GDTAppDelegateService.viewController.godotView;
-	if ([view respondsToSelector:@selector(safeAreaInsets)]) {
-		insets = [view safeAreaInsets];
-	}
+	UIEdgeInsets insets = safe_area_insets;
 	float scale = screen_get_scale();
 	Size2i insets_position = Size2i(insets.left, insets.top) * scale;
 	Size2i insets_size = Size2i(insets.left + insets.right, insets.top + insets.bottom) * scale;
@@ -509,13 +540,7 @@ Size2i DisplayServerAppleEmbedded::screen_get_size(int p_screen) const {
 	int screen_count = get_screen_count();
 	ERR_FAIL_INDEX_V(p_screen, screen_count, Size2i());
 
-	CALayer *layer = GDTAppDelegateService.viewController.godotView.renderingLayer;
-
-	if (!layer) {
-		return Size2i();
-	}
-
-	return Size2i(layer.bounds.size.width, layer.bounds.size.height) * screen_get_scale(p_screen);
+	return Size2i(view_size.width, view_size.height) * screen_get_scale(p_screen);
 }
 
 Rect2i DisplayServerAppleEmbedded::screen_get_usable_rect(int p_screen) const {
@@ -612,8 +637,7 @@ void DisplayServerAppleEmbedded::window_set_size(const Size2i p_size, WindowID p
 }
 
 Size2i DisplayServerAppleEmbedded::window_get_size(WindowID p_window) const {
-	CGRect viewBounds = GDTAppDelegateService.viewController.view.bounds;
-	return Size2i(viewBounds.size.width, viewBounds.size.height) * screen_get_max_scale();
+	return Size2i(view_size.width, view_size.height) * screen_get_max_scale();
 }
 
 Size2i DisplayServerAppleEmbedded::window_get_size_with_decorations(WindowID p_window) const {
@@ -667,15 +691,17 @@ void DisplayServerAppleEmbedded::screen_set_orientation(DisplayServer::ScreenOri
 	// that is the window's root VC. iOS queries the root VC for orientation preferences, so we
 	// must (1) ensure our selectors are installed on the hosting class, and (2) issue the update
 	// against the root VC rather than the inner Godot VC.
-	GDTViewController *vc = GDTAppDelegateService.viewController;
-	[vc propagateUIPreferencesToRootViewController];
+	godot_host_run_on_main(^{
+		GDTViewController *vc = GDTAppDelegateService.viewController;
+		[vc propagateUIPreferencesToRootViewController];
 
-	UIViewController *rootVC = vc.view.window.rootViewController ?: vc;
-	if (@available(iOS 16.0, *)) {
-		[rootVC setNeedsUpdateOfSupportedInterfaceOrientations];
-	} else {
-		[UIViewController attemptRotationToDeviceOrientation];
-	}
+		UIViewController *rootVC = vc.view.window.rootViewController ?: vc;
+		if (@available(iOS 16.0, *)) {
+			[rootVC setNeedsUpdateOfSupportedInterfaceOrientations];
+		} else {
+			[UIViewController attemptRotationToDeviceOrientation];
+		}
+	});
 #endif
 }
 
@@ -711,7 +737,14 @@ _FORCE_INLINE_ int _convert_utf32_offset_to_utf16(const String &p_existing_text,
 
 void DisplayServerAppleEmbedded::virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) {
 	NSString *existingString = [[NSString alloc] initWithUTF8String:p_existing_text.utf8().get_data()];
+	const int cursor_start = _convert_utf32_offset_to_utf16(p_existing_text, p_cursor_start);
+	const int cursor_end = _convert_utf32_offset_to_utf16(p_existing_text, p_cursor_end);
+	godot_host_run_on_main(^{
+		_show_keyboard(existingString, p_type, cursor_start, cursor_end);
+	});
+}
 
+void DisplayServerAppleEmbedded::_show_keyboard(NSString *existingString, VirtualKeyboardType p_type, int p_cursor_start, int p_cursor_end) {
 	GDTAppDelegateService.viewController.keyboardView.keyboardType = UIKeyboardTypeDefault;
 	GDTAppDelegateService.viewController.keyboardView.textContentType = nil;
 	switch (p_type) {
@@ -747,19 +780,31 @@ void DisplayServerAppleEmbedded::virtual_keyboard_show(const String &p_existing_
 
 	[GDTAppDelegateService.viewController.keyboardView
 			becomeFirstResponderWithString:existingString
-							   cursorStart:_convert_utf32_offset_to_utf16(p_existing_text, p_cursor_start)
-								 cursorEnd:_convert_utf32_offset_to_utf16(p_existing_text, p_cursor_end)];
+							   cursorStart:p_cursor_start
+								 cursorEnd:p_cursor_end];
 }
 
 bool DisplayServerAppleEmbedded::is_keyboard_active() const {
-	return [GDTAppDelegateService.viewController.keyboardView isFirstResponder];
+	__block BOOL active = NO;
+	godot_host_run_on_main_sync(^{
+		active = [GDTAppDelegateService.viewController.keyboardView isFirstResponder];
+	});
+	return active;
 }
 
 void DisplayServerAppleEmbedded::virtual_keyboard_hide() {
-	[GDTAppDelegateService.viewController.keyboardView resignFirstResponder];
+	godot_host_run_on_main(^{
+		[GDTAppDelegateService.viewController.keyboardView resignFirstResponder];
+	});
 }
 
 void DisplayServerAppleEmbedded::virtual_keyboard_set_height(int height) {
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			virtual_keyboard_set_height(height);
+		});
+		return;
+	}
 	virtual_keyboard_height = height * screen_get_max_scale();
 }
 
@@ -776,25 +821,45 @@ bool DisplayServerAppleEmbedded::has_hardware_keyboard() const {
 }
 
 void DisplayServerAppleEmbedded::clipboard_set(const String &p_text) {
-	[UIPasteboard generalPasteboard].string = [NSString stringWithUTF8String:p_text.utf8().get_data()];
+	NSString *text = [NSString stringWithUTF8String:p_text.utf8().get_data()];
+	godot_host_run_on_main(^{
+		[UIPasteboard generalPasteboard].string = text;
+	});
 }
 
 String DisplayServerAppleEmbedded::clipboard_get() const {
-	NSString *text = [UIPasteboard generalPasteboard].string;
+	__block NSString *text = nil;
+	godot_host_run_on_main_sync(^{
+		text = [UIPasteboard generalPasteboard].string;
+	});
 
 	return String::utf8([text UTF8String]);
 }
 
 void DisplayServerAppleEmbedded::screen_set_keep_on(bool p_enable) {
-	[UIApplication sharedApplication].idleTimerDisabled = p_enable;
+	godot_host_run_on_main(^{
+		[UIApplication sharedApplication].idleTimerDisabled = p_enable;
+	});
 }
 
 bool DisplayServerAppleEmbedded::screen_is_kept_on() const {
-	return [UIApplication sharedApplication].idleTimerDisabled;
+	__block BOOL kept_on = NO;
+	godot_host_run_on_main_sync(^{
+		kept_on = [UIApplication sharedApplication].idleTimerDisabled;
+	});
+	return kept_on;
 }
 
-void DisplayServerAppleEmbedded::resize_window(CGSize viewSize) {
-	Size2i size = Size2i(viewSize.width, viewSize.height) * screen_get_max_scale();
+void DisplayServerAppleEmbedded::resize_window(CGSize p_view_size, UIEdgeInsets p_safe_area) {
+	if (!godot_host_on_engine_thread()) {
+		godot_host_run_on_engine(^{
+			resize_window(p_view_size, p_safe_area);
+		});
+		return;
+	}
+	view_size = p_view_size;
+	safe_area_insets = p_safe_area;
+	Size2i size = Size2i(p_view_size.width, p_view_size.height) * screen_get_max_scale();
 
 #if defined(RD_ENABLED)
 	if (rendering_context) {

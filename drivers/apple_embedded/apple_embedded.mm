@@ -31,6 +31,7 @@
 #import "apple_embedded.h"
 
 #import "app_delegate_service.h"
+#import "godot_host.h"
 #import "godot_view_controller.h"
 
 #import <CoreHaptics/CoreHaptics.h>
@@ -170,7 +171,9 @@ void AppleEmbedded::alert(const char *p_alert, const char *p_title) {
 
 	[alert addAction:button];
 
-	[GDTAppDelegateService.viewController presentViewController:alert animated:YES completion:nil];
+	godot_host_run_on_main(^{
+		[GDTAppDelegateService.viewController presentViewController:alert animated:YES completion:nil];
+	});
 }
 
 String AppleEmbedded::get_model() const {
