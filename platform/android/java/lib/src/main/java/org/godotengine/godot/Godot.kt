@@ -565,9 +565,16 @@ class Godot private constructor(val context: Context) {
 					!isEditorHint() &&
 					java.lang.Boolean.parseBoolean(GodotLib.getGlobal("display/window/per_pixel_transparency/allowed"))
 			Log.d(TAG, "Render view should be transparent: $shouldBeTransparent")
+			// Opt-in: a TextureView composes inside the view hierarchy (so the shell can place the
+			// engine's view between its own views) instead of being a surface in its own layer.
+			val textureRenderView = commandLine.contains("--dcl-texture-render-view")
 			renderView = if (usesVulkan()) {
 				if (meetsVulkanRequirements(context.packageManager)) {
-					GodotVulkanRenderView(this, godotInputHandler, shouldBeTransparent)
+					if (textureRenderView) {
+						GodotTextureRenderView(this, godotInputHandler, shouldBeTransparent)
+					} else {
+						GodotVulkanRenderView(this, godotInputHandler, shouldBeTransparent)
+					}
 				} else if (canFallbackToOpenGL()) {
 					// Fallback to OpenGl.
 					GodotGLRenderView(this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent)

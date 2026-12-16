@@ -32,6 +32,7 @@
 package org.godotengine.godot.vulkan
 
 import android.util.Log
+import android.view.Surface
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -41,7 +42,7 @@ import kotlin.concurrent.withLock
  *
  * The implementation is modeled after [android.opengl.GLSurfaceView]'s GLThread.
  */
-internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vkRenderer: VkRenderer) : Thread(TAG) {
+internal class VkThread(private val surfaceProvider: () -> Surface?, private val vkRenderer: VkRenderer) : Thread(TAG) {
 	companion object {
 		private val TAG = VkThread::class.java.simpleName
 	}
@@ -216,12 +217,12 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 
 								if (!rendererInitialized) {
 									rendererInitialized = true
-									vkRenderer.onVkSurfaceCreated(vkSurfaceView.holder.surface)
+									surfaceProvider()?.let { vkRenderer.onVkSurfaceCreated(it) }
 								}
 							}
 
 							if (surfaceChanged) {
-								vkRenderer.onVkSurfaceChanged(vkSurfaceView.holder.surface, width, height)
+								surfaceProvider()?.let { vkRenderer.onVkSurfaceChanged(it, width, height) }
 								surfaceChanged = false
 							}
 
