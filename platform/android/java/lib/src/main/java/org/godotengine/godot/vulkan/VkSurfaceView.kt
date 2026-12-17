@@ -60,7 +60,7 @@ open internal class VkSurfaceView(context: Context) : SurfaceView(context), Surf
 	 * Thread used to drive the vulkan logic.
 	 */
 	private val vkThread: VkThread by lazy {
-		VkThread(this, renderer)
+		VkThread({ holder.surface }, renderer)
 	}
 
 	/**

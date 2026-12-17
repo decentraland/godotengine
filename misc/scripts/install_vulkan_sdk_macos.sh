@@ -2,11 +2,12 @@
 
 set -euo pipefail
 IFS=$'\n\t'
-new_ver_full=''
+sdk_version="${1:-latest}"
+sdk_url="https://sdk.lunarg.com/sdk/download/$sdk_version/mac"
 
-# Check currently installed and latest available Vulkan SDK versions.
+# Check the installed SDKs against the requested version.
 if command -v jq 2>&1 >/dev/null; then
-	curl -L "https://sdk.lunarg.com/sdk/download/latest/mac/config.json" -o /tmp/vulkan-sdk.json
+	curl -fL "$sdk_url/config.json" -o /tmp/vulkan-sdk.json
 
 	new_ver_full=`jq -r '.version' /tmp/vulkan-sdk.json`
 	new_ver=`echo "$new_ver_full" | awk -F. '{ printf("%d%02d%04d%02d\n", $1,$2,$3,$4); }';`
@@ -16,8 +17,8 @@ if command -v jq 2>&1 >/dev/null; then
 	for f in $HOME/VulkanSDK/*; do
 		if [ -d "$f" ]; then
 			f=`echo "${f##*/}" | awk -F. '{ printf("%d%02d%04d%02d\n", $1,$2,$3,$4); }';`
-			if [ $f -ge $new_ver ]; then
-				echo 'Latest or newer Vulkan SDK is already installed. Skipping installation.'
+			if [ "$f" -eq "$new_ver" ] || { [ "$sdk_version" = latest ] && [ "$f" -gt "$new_ver" ]; }; then
+				echo 'A suitable Vulkan SDK is already installed. Skipping installation.'
 				exit 0
 			fi
 		fi
@@ -28,7 +29,7 @@ else
 fi
 
 # Download and install the Vulkan SDK.
-curl -L "https://sdk.lunarg.com/sdk/download/latest/mac/vulkan-sdk.zip" -o /tmp/vulkan-sdk.zip
+curl -fL "$sdk_url/vulkan-sdk.zip" -o /tmp/vulkan-sdk.zip
 unzip /tmp/vulkan-sdk.zip -d /tmp
 
 if [ -d "/tmp/vulkansdk-macOS-$new_ver_full.app" ]; then

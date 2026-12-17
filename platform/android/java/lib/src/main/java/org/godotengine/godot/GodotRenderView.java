@@ -32,10 +32,10 @@ package org.godotengine.godot;
 
 import org.godotengine.godot.input.GodotInputHandler;
 
-import android.view.SurfaceView;
+import android.view.View;
 
 public interface GodotRenderView {
-	SurfaceView getView();
+	View getView();
 
 	/**
 	 * Starts the thread that will drive Godot's rendering.
