@@ -87,7 +87,8 @@ jobs:
       - name: Setup Vulkan SDK
         id: vulkan-sdk
         run: |
-          if sh misc/scripts/install_vulkan_sdk_macos.sh; then
+          # SCons links the static MoltenVK.xcframework, absent from the default 1.4.370.0 install.
+          if sh misc/scripts/install_vulkan_sdk_macos.sh 1.4.363.1; then
             echo "VULKAN_ENABLED=yes" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::macOS: Vulkan SDK installation failed, building without Vulkan support."
