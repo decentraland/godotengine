@@ -8,11 +8,11 @@ on:
   merge_group:
   workflow_dispatch:
 
-# One run per branch or PR: a newer run cancels the older one. The base branch is keyed by commit instead,
-# so every commit there still publishes its SHA-tagged templates (keep in sync with GODOT_BASE_VERSION in
-# process_templates.yml).
+# One run per branch or PR: a newer run cancels the older one. The base branches (4.6.2, and 4.6.2-1x for
+# godot-explorer 1.x) are keyed by commit instead, so every commit there still publishes its SHA-tagged
+# templates (keep in sync with GODOT_BASE_VERSION in process_templates.yml).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/4.6.2' && github.sha || github.ref }}
+  group: ci-${{ github.workflow }}-${{ (github.ref == 'refs/heads/4.6.2' || github.ref == 'refs/heads/4.6.2-1x') && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
